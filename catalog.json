@@ -1,0 +1,817 @@
+{
+  "SchemaVersion": 1,
+  "Tweaks": [
+    {
+      "Id": "sched.mmcss",
+      "Name": "Foreground Gaming CPU Priority (MMCSS)",
+      "Category": "Scheduler",
+      "Tier": 1,
+      "Risk": "Low",
+      "Description": "Reduces background multimedia CPU reservation from 20% to 10%, giving foreground games higher scheduling responsiveness.",
+      "TradeOffNote": "Slightly lower CPU reserve for background audio/media tasks during heavy gaming load.",
+      "RequiresReboot": false,
+      "HomeEffective": true,
+      "RecommendedBaseline": true,
+      "Operations": [
+        {
+          "Type": "Registry",
+          "Hive": "HKLM",
+          "Path": "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile",
+          "ValueName": "SystemResponsiveness",
+          "ValueType": "DWord",
+          "ApplyValue": "10",
+          "DefaultValue": "20",
+          "AbsentOnDefault": false
+        }
+      ]
+    },
+    {
+      "Id": "sched.win32_priority",
+      "Name": "Foreground Thread Boost (Win32PrioritySeparation)",
+      "Category": "Scheduler",
+      "Tier": 1,
+      "Risk": "Low",
+      "Description": "Sets Win32PrioritySeparation to 38 (0x26: short, variable quanta with high foreground boost) for tighter frame pacing.",
+      "TradeOffNote": "Background tasks receive shorter CPU slices when a game window is in the foreground.",
+      "RequiresReboot": false,
+      "HomeEffective": true,
+      "RecommendedBaseline": true,
+      "Operations": [
+        {
+          "Type": "Registry",
+          "Hive": "HKLM",
+          "Path": "SYSTEM\\CurrentControlSet\\Control\\PriorityControl",
+          "ValueName": "Win32PrioritySeparation",
+          "ValueType": "DWord",
+          "ApplyValue": "38",
+          "DefaultValue": "2",
+          "AbsentOnDefault": false
+        }
+      ]
+    },
+    {
+      "Id": "sched.disable_fth",
+      "Name": "Disable Fault Tolerant Heap (FTH)",
+      "Category": "Scheduler",
+      "Tier": 1,
+      "Risk": "Low",
+      "Description": "Prevents Windows from silently attaching the Fault Tolerant Heap shim to games after a crash, which causes severe FPS drops.",
+      "TradeOffNote": "Crashing legacy apps will not receive automatic heap mitigation shims.",
+      "RequiresReboot": true,
+      "HomeEffective": true,
+      "RecommendedBaseline": true,
+      "Operations": [
+        {
+          "Type": "Registry",
+          "Hive": "HKLM",
+          "Path": "SOFTWARE\\Microsoft\\FTH",
+          "ValueName": "Enabled",
+          "ValueType": "DWord",
+          "ApplyValue": "0",
+          "DefaultValue": "1",
+          "AbsentOnDefault": false
+        }
+      ]
+    },
+    {
+      "Id": "telemetry.diagtrack",
+      "Name": "Disable Connected User Experiences & Telemetry",
+      "Category": "Telemetry",
+      "Tier": 1,
+      "Risk": "Low",
+      "Description": "Disables the DiagTrack service to stop continuous background telemetry uploads and disk/RAM churn.",
+      "TradeOffNote": "Windows diagnostic feedback and optional insider telemetry reporting will be disabled.",
+      "RequiresReboot": false,
+      "HomeEffective": true,
+      "RecommendedBaseline": true,
+      "Operations": [
+        {
+          "Type": "Service",
+          "ServiceName": "DiagTrack",
+          "ApplyStartType": "Disabled",
+          "DefaultStartType": "Automatic"
+        }
+      ]
+    },
+    {
+      "Id": "telemetry.tasks",
+      "Name": "Disable Telemetry & Diagnostics Scheduled Tasks",
+      "Category": "Telemetry",
+      "Tier": 1,
+      "Risk": "Low",
+      "Description": "Disables background telemetry, CEIP, and compatibility appraiser tasks that periodically spike SSHD I/O and CPU.",
+      "TradeOffNote": "Automated Windows compatibility and diagnostic data collection tasks will not run.",
+      "RequiresReboot": false,
+      "HomeEffective": true,
+      "RecommendedBaseline": true,
+      "Operations": [
+        {
+          "Type": "ScheduledTask",
+          "TaskPath": "\\Microsoft\\Windows\\Application Experience\\",
+          "TaskName": "Microsoft Compatibility Appraiser Exp",
+          "ApplyTaskEnabled": false
+        },
+        {
+          "Type": "ScheduledTask",
+          "TaskPath": "\\Microsoft\\Windows\\Customer Experience Improvement Program\\",
+          "TaskName": "Consolidator",
+          "ApplyTaskEnabled": false
+        },
+        {
+          "Type": "ScheduledTask",
+          "TaskPath": "\\Microsoft\\Windows\\Customer Experience Improvement Program\\",
+          "TaskName": "UsbCeip",
+          "ApplyTaskEnabled": false
+        },
+        {
+          "Type": "ScheduledTask",
+          "TaskPath": "\\Microsoft\\Windows\\DiskDiagnostic\\",
+          "TaskName": "Microsoft-Windows-DiskDiagnosticDataCollector",
+          "ApplyTaskEnabled": false
+        },
+        {
+          "Type": "ScheduledTask",
+          "TaskPath": "\\Microsoft\\Windows\\Power Efficiency Diagnostics\\",
+          "TaskName": "AnalyzeSystem",
+          "ApplyTaskEnabled": false
+        },
+        {
+          "Type": "ScheduledTask",
+          "TaskPath": "\\Microsoft\\Windows\\Application Experience\\",
+          "TaskName": "PcaPatchDbTask",
+          "ApplyTaskEnabled": false
+        }
+      ]
+    },
+    {
+      "Id": "telemetry.pca_maps_location",
+      "Name": "Disable Legacy Telemetry & Background Services",
+      "Category": "Telemetry",
+      "Tier": 1,
+      "Risk": "Low",
+      "Description": "Disables PcaSvc, MapsBroker, Geolocation (lfsvc), and Connected Devices Platform (CDPSvc) to free RAM and background threads.",
+      "TradeOffNote": "Offline Maps updates, Windows Location service, and Nearby Sharing/Phone Link handoff are disabled.",
+      "RequiresReboot": false,
+      "HomeEffective": true,
+      "RecommendedBaseline": true,
+      "Operations": [
+        {
+          "Type": "Service",
+          "ServiceName": "PcaSvc",
+          "ApplyStartType": "Disabled",
+          "DefaultStartType": "delayed-auto"
+        },
+        {
+          "Type": "Service",
+          "ServiceName": "MapsBroker",
+          "ApplyStartType": "Disabled",
+          "DefaultStartType": "delayed-auto"
+        },
+        {
+          "Type": "Service",
+          "ServiceName": "lfsvc",
+          "ApplyStartType": "Disabled",
+          "DefaultStartType": "Manual"
+        },
+        {
+          "Type": "Service",
+          "ServiceName": "CDPSvc",
+          "ApplyStartType": "Disabled",
+          "DefaultStartType": "delayed-auto"
+        }
+      ]
+    },
+    {
+      "Id": "storage.ntfs_lastaccess_8dot3",
+      "Name": "Reduce NTFS Metadata Writes (LastAccess & 8.3)",
+      "Category": "Storage",
+      "Tier": 1,
+      "Risk": "Low",
+      "Description": "Disables NTFS last-access timestamp updates and legacy 8.3 short filename creation to cut unnecessary SSHD write overhead.",
+      "TradeOffNote": "Very old 16-bit installers relying on 8.3 short names on newly created folders will not get short aliases.",
+      "RequiresReboot": false,
+      "HomeEffective": true,
+      "RecommendedBaseline": true,
+      "Operations": [
+        {
+          "Type": "BoundedCli",
+          "CliCommand": "fsutil",
+          "CliArgsApply": "behavior set disablelastaccess 1",
+          "CliArgsRevert": "behavior set disablelastaccess 2",
+          "CliCheckCommand": "fsutil",
+          "CliCheckExpected": "DisableLastAccess = 1"
+        },
+        {
+          "Type": "BoundedCli",
+          "CliCommand": "fsutil",
+          "CliArgsApply": "behavior set disable8dot3 1",
+          "CliArgsRevert": "behavior set disable8dot3 2",
+          "CliCheckCommand": "fsutil",
+          "CliCheckExpected": "The registry state is: 1"
+        }
+      ]
+    },
+    {
+      "Id": "storage.maintenance_wakeup",
+      "Name": "Disable Automatic Maintenance Wakeups",
+      "Category": "Storage",
+      "Tier": 1,
+      "Risk": "Low",
+      "Description": "Prevents Windows Automatic Maintenance from waking the laptop from sleep or triggering heavy idle disk scans unexpectedly.",
+      "TradeOffNote": "Scheduled maintenance waits until normal awake idle periods instead of waking the system.",
+      "RequiresReboot": false,
+      "HomeEffective": true,
+      "RecommendedBaseline": true,
+      "Operations": [
+        {
+          "Type": "Registry",
+          "Hive": "HKLM",
+          "Path": "SOFTWARE\\Policies\\Microsoft\\Windows\\Task Scheduler\\Maintenance",
+          "ValueName": "WakeUp",
+          "ValueType": "DWord",
+          "ApplyValue": "0",
+          "DefaultValue": "1",
+          "AbsentOnDefault": true
+        }
+      ]
+    },
+    {
+      "Id": "storage.delivery_opt",
+      "Name": "Disable Windows Update P2P Bandwidth Sharing",
+      "Category": "Storage",
+      "Tier": 1,
+      "Risk": "Low",
+      "Description": "Sets Delivery Optimization to HTTP-only (no P2P) so Windows Update does not upload update chunks in the background while gaming.",
+      "TradeOffNote": "Updates download solely from Microsoft servers rather than local network/internet peers.",
+      "RequiresReboot": false,
+      "HomeEffective": true,
+      "RecommendedBaseline": true,
+      "Operations": [
+        {
+          "Type": "Registry",
+          "Hive": "HKLM",
+          "Path": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization\\Config",
+          "ValueName": "DODownloadMode",
+          "ValueType": "DWord",
+          "ApplyValue": "0",
+          "DefaultValue": "1",
+          "AbsentOnDefault": false
+        }
+      ]
+    },
+    {
+      "Id": "ram.background_store_apps",
+      "Name": "Disable Background Store Apps",
+      "Category": "Memory",
+      "Tier": 1,
+      "Risk": "Low",
+      "Description": "Stops UWP/Store apps from running hidden background tasks on an 8 GB RAM system.",
+      "TradeOffNote": "Store apps will not sync notifications or live data while closed.",
+      "RequiresReboot": false,
+      "HomeEffective": true,
+      "RecommendedBaseline": true,
+      "Operations": [
+        {
+          "Type": "Registry",
+          "Hive": "HKCU",
+          "Path": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\BackgroundAccessApplications",
+          "ValueName": "GlobalUserDisabled",
+          "ValueType": "DWord",
+          "ApplyValue": "1",
+          "DefaultValue": "0",
+          "AbsentOnDefault": false
+        },
+        {
+          "Type": "Registry",
+          "Hive": "HKCU",
+          "Path": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Search",
+          "ValueName": "BackgroundAppGlobalToggle",
+          "ValueType": "DWord",
+          "ApplyValue": "0",
+          "DefaultValue": "1",
+          "AbsentOnDefault": false
+        }
+      ]
+    },
+    {
+      "Id": "privacy.ai_copilot_ads",
+      "Name": "Disable Windows AI, Copilot & Start Suggestions",
+      "Category": "Privacy",
+      "Tier": 1,
+      "Risk": "Low",
+      "Description": "Disables Copilot, AI data analysis policies, and ContentDeliveryManager promotional app suggestions/silent installs.",
+      "TradeOffNote": "Windows Copilot integration and Start/Lock Screen suggested apps are turned off.",
+      "RequiresReboot": false,
+      "HomeEffective": true,
+      "RecommendedBaseline": true,
+      "Operations": [
+        {
+          "Type": "Registry",
+          "Hive": "HKCU",
+          "Path": "Software\\Policies\\Microsoft\\Windows\\WindowsCopilot",
+          "ValueName": "TurnOffWindowsCopilot",
+          "ValueType": "DWord",
+          "ApplyValue": "1",
+          "DefaultValue": "0",
+          "AbsentOnDefault": true
+        },
+        {
+          "Type": "Registry",
+          "Hive": "HKLM",
+          "Path": "SOFTWARE\\Policies\\Microsoft\\Windows\\WindowsAI",
+          "ValueName": "DisableAIDataAnalysis",
+          "ValueType": "DWord",
+          "ApplyValue": "1",
+          "DefaultValue": "0",
+          "AbsentOnDefault": true
+        },
+        {
+          "Type": "Registry",
+          "Hive": "HKCU",
+          "Path": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+          "ValueName": "SubscribedContent-338388Enabled",
+          "ValueType": "DWord",
+          "ApplyValue": "0",
+          "DefaultValue": "1",
+          "AbsentOnDefault": false
+        },
+        {
+          "Type": "Registry",
+          "Hive": "HKCU",
+          "Path": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+          "ValueName": "SubscribedContent-338389Enabled",
+          "ValueType": "DWord",
+          "ApplyValue": "0",
+          "DefaultValue": "1",
+          "AbsentOnDefault": false
+        },
+        {
+          "Type": "Registry",
+          "Hive": "HKCU",
+          "Path": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+          "ValueName": "SubscribedContent-353698Enabled",
+          "ValueType": "DWord",
+          "ApplyValue": "0",
+          "DefaultValue": "1",
+          "AbsentOnDefault": false
+        },
+        {
+          "Type": "Registry",
+          "Hive": "HKCU",
+          "Path": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+          "ValueName": "SilentInstalledAppsEnabled",
+          "ValueType": "DWord",
+          "ApplyValue": "0",
+          "DefaultValue": "1",
+          "AbsentOnDefault": false
+        },
+        {
+          "Type": "Registry",
+          "Hive": "HKCU",
+          "Path": "Software\\Microsoft\\Windows\\CurrentVersion\\ContentDeliveryManager",
+          "ValueName": "SystemPaneSuggestionsEnabled",
+          "ValueType": "DWord",
+          "ApplyValue": "0",
+          "DefaultValue": "1",
+          "AbsentOnDefault": false
+        }
+      ]
+    },
+    {
+      "Id": "power.fast_startup_off",
+      "Name": "Disable Windows Fast Startup",
+      "Category": "Power",
+      "Tier": 1,
+      "Risk": "Low",
+      "Description": "Disables Hiberboot hybrid shutdown so kernel drivers, Optimus GPU state, and memory pools start clean on every boot.",
+      "TradeOffNote": "Cold boot takes a few seconds longer on SSHD, but eliminates stale kernel/GPU sleep bugs.",
+      "RequiresReboot": false,
+      "HomeEffective": true,
+      "RecommendedBaseline": true,
+      "Operations": [
+        {
+          "Type": "Registry",
+          "Hive": "HKLM",
+          "Path": "SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power",
+          "ValueName": "HiberbootEnabled",
+          "ValueType": "DWord",
+          "ApplyValue": "0",
+          "DefaultValue": "1",
+          "AbsentOnDefault": false
+        }
+      ]
+    },
+    {
+      "Id": "gfx.windowed_opt_nvidia_telem",
+      "Name": "Windowed Game Optimizations & NVIDIA Telemetry Off",
+      "Category": "Graphics",
+      "Tier": 1,
+      "Risk": "Low",
+      "Description": "Enables DX10/DX11 flip-model swap-effect upgrade for windowed games, disables GameDVR background capture, and opts out of NVIDIA Control Panel telemetry.",
+      "TradeOffNote": "Background GameDVR clip recording is disabled (manual capture shortcuts still work if re-enabled).",
+      "RequiresReboot": false,
+      "HomeEffective": true,
+      "RecommendedBaseline": true,
+      "Operations": [
+        {
+          "Type": "Registry",
+          "Hive": "HKCU",
+          "Path": "Software\\Microsoft\\DirectX\\UserGpuPreferences",
+          "ValueName": "DirectXUserGlobalSettings",
+          "ValueType": "String",
+          "ApplyValue": "SwapEffectUpgradeEnable=1;",
+          "DefaultValue": "",
+          "AbsentOnDefault": true
+        },
+        {
+          "Type": "Registry",
+          "Hive": "HKCU",
+          "Path": "Software\\NVIDIA Corporation\\NVControlPanel2\\Client",
+          "ValueName": "OptInOrOutPreference",
+          "ValueType": "DWord",
+          "ApplyValue": "0",
+          "DefaultValue": "1",
+          "AbsentOnDefault": true
+        },
+        {
+          "Type": "Registry",
+          "Hive": "HKCU",
+          "Path": "SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\GameDVR",
+          "ValueName": "AppCaptureEnabled",
+          "ValueType": "DWord",
+          "ApplyValue": "0",
+          "DefaultValue": "1",
+          "AbsentOnDefault": false
+        }
+      ]
+    },
+    {
+      "Id": "qol.visual_input",
+      "Name": "Snappy Desktop UI & Disable Mouse Acceleration",
+      "Category": "QoL",
+      "Tier": 1,
+      "Risk": "Low",
+      "Description": "Turns off Windows mouse acceleration (1:1 raw curve), reduces menu show/hover delays, and disables window/taskbar animations.",
+      "TradeOffNote": "Desktop window minimize/taskbar animations are disabled and pointer precision acceleration is off.",
+      "RequiresReboot": false,
+      "HomeEffective": true,
+      "RecommendedBaseline": true,
+      "Operations": [
+        {
+          "Type": "Registry",
+          "Hive": "HKCU",
+          "Path": "Control Panel\\Mouse",
+          "ValueName": "MouseSpeed",
+          "ValueType": "String",
+          "ApplyValue": "0",
+          "DefaultValue": "1",
+          "AbsentOnDefault": false
+        },
+        {
+          "Type": "Registry",
+          "Hive": "HKCU",
+          "Path": "Control Panel\\Mouse",
+          "ValueName": "MouseThreshold1",
+          "ValueType": "String",
+          "ApplyValue": "0",
+          "DefaultValue": "6",
+          "AbsentOnDefault": false
+        },
+        {
+          "Type": "Registry",
+          "Hive": "HKCU",
+          "Path": "Control Panel\\Mouse",
+          "ValueName": "MouseThreshold2",
+          "ValueType": "String",
+          "ApplyValue": "0",
+          "DefaultValue": "10",
+          "AbsentOnDefault": false
+        },
+        {
+          "Type": "Registry",
+          "Hive": "HKCU",
+          "Path": "Control Panel\\Desktop\\WindowMetrics",
+          "ValueName": "MinAnimate",
+          "ValueType": "String",
+          "ApplyValue": "0",
+          "DefaultValue": "1",
+          "AbsentOnDefault": false
+        },
+        {
+          "Type": "Registry",
+          "Hive": "HKCU",
+          "Path": "Control Panel\\Desktop",
+          "ValueName": "MenuShowDelay",
+          "ValueType": "String",
+          "ApplyValue": "0",
+          "DefaultValue": "400",
+          "AbsentOnDefault": false
+        },
+        {
+          "Type": "Registry",
+          "Hive": "HKCU",
+          "Path": "Control Panel\\Desktop",
+          "ValueName": "MouseHoverTime",
+          "ValueType": "String",
+          "ApplyValue": "10",
+          "DefaultValue": "400",
+          "AbsentOnDefault": false
+        },
+        {
+          "Type": "Registry",
+          "Hive": "HKCU",
+          "Path": "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced",
+          "ValueName": "TaskbarAnimations",
+          "ValueType": "DWord",
+          "ApplyValue": "0",
+          "DefaultValue": "1",
+          "AbsentOnDefault": false
+        }
+      ]
+    },
+    {
+      "Id": "net.smb_netbt",
+      "Name": "Disable SMB & Network Multimedia Throttling",
+      "Category": "Network",
+      "Tier": 1,
+      "Risk": "Low",
+      "Description": "Disables LanmanWorkstation bandwidth throttling and multimedia network packet throttling (NetworkThrottlingIndex = 0xFFFFFFFF) for lower online latency.",
+      "TradeOffNote": "Slightly higher CPU share for network DPCs during concurrent media playback and downloads.",
+      "RequiresReboot": false,
+      "HomeEffective": true,
+      "RecommendedBaseline": true,
+      "Operations": [
+        {
+          "Type": "Registry",
+          "Hive": "HKLM",
+          "Path": "SYSTEM\\CurrentControlSet\\Services\\LanmanWorkstation\\Parameters",
+          "ValueName": "DisableBandwidthThrottling",
+          "ValueType": "DWord",
+          "ApplyValue": "1",
+          "DefaultValue": "0",
+          "AbsentOnDefault": true
+        },
+        {
+          "Type": "Registry",
+          "Hive": "HKLM",
+          "Path": "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile",
+          "ValueName": "NetworkThrottlingIndex",
+          "ValueType": "DWord",
+          "ApplyValue": "-1",
+          "DefaultValue": "10",
+          "AbsentOnDefault": false
+        }
+      ]
+    },
+    {
+      "Id": "perf.vbs_hvci_off",
+      "Name": "Disable VBS / Memory Integrity (HVCI)",
+      "Category": "Security",
+      "Tier": 2,
+      "Risk": "Moderate",
+      "Description": "Disables Virtualization-Based Security and Hypervisor-Enforced Code Integrity, recovering 5-15% CPU/FPS overhead on 8th-gen Intel CPUs.",
+      "TradeOffNote": "Reduces kernel-mode virtualization hardening (Memory Integrity). Some anti-cheats actually perform better, though Windows Security will show Core Isolation off.",
+      "RequiresReboot": true,
+      "HomeEffective": true,
+      "RecommendedBaseline": false,
+      "Operations": [
+        {
+          "Type": "Registry",
+          "Hive": "HKLM",
+          "Path": "SYSTEM\\CurrentControlSet\\Control\\DeviceGuard",
+          "ValueName": "EnableVirtualizationBasedSecurity",
+          "ValueType": "DWord",
+          "ApplyValue": "0",
+          "DefaultValue": "1",
+          "AbsentOnDefault": false
+        },
+        {
+          "Type": "Registry",
+          "Hive": "HKLM",
+          "Path": "SYSTEM\\CurrentControlSet\\Control\\DeviceGuard\\Scenarios\\HypervisorEnforcedCodeIntegrity",
+          "ValueName": "Enabled",
+          "ValueType": "DWord",
+          "ApplyValue": "0",
+          "DefaultValue": "1",
+          "AbsentOnDefault": false
+        }
+      ]
+    },
+    {
+      "Id": "ram.svchost_merge",
+      "Name": "Merge svchost.exe Services (8 GB RAM Saver)",
+      "Category": "Memory",
+      "Tier": 2,
+      "Risk": "Moderate",
+      "Description": "Raises SvcHostSplitThresholdInKB to 64 GB (67108864 KB) using Windows's official single-key setting to group services and save ~150-300 MB RAM.",
+      "TradeOffNote": "Grouped services share a host process, so one faulting service can affect siblings in the same group.",
+      "RequiresReboot": true,
+      "HomeEffective": true,
+      "RecommendedBaseline": false,
+      "Operations": [
+        {
+          "Type": "Registry",
+          "Hive": "HKLM",
+          "Path": "SYSTEM\\CurrentControlSet\\Control",
+          "ValueName": "SvcHostSplitThresholdInKB",
+          "ValueType": "DWord",
+          "ApplyValue": "67108864",
+          "DefaultValue": "3670016",
+          "AbsentOnDefault": false
+        }
+      ]
+    },
+    {
+      "Id": "gfx.hags_on",
+      "Name": "Hardware-Accelerated GPU Scheduling (HAGS)",
+      "Category": "Graphics",
+      "Tier": 2,
+      "Risk": "Moderate",
+      "Description": "Enables GPU-managed video memory scheduling (HwSchMode = 2) on supported NVIDIA GTX 10-series WDDM 2.7+ drivers.",
+      "TradeOffNote": "Can slightly reduce input latency in DX12 games; on 4 GB VRAM laptops, disable if you observe micro-stutter in specific titles.",
+      "RequiresReboot": true,
+      "HomeEffective": true,
+      "RecommendedBaseline": false,
+      "Operations": [
+        {
+          "Type": "Registry",
+          "Hive": "HKLM",
+          "Path": "SYSTEM\\CurrentControlSet\\Control\\GraphicsDrivers",
+          "ValueName": "HwSchMode",
+          "ValueType": "DWord",
+          "ApplyValue": "2",
+          "DefaultValue": "1",
+          "AbsentOnDefault": false
+        }
+      ]
+    },
+    {
+      "Id": "gfx.mpo_disable",
+      "Name": "Disable Multiplane Overlay (MPO)",
+      "Category": "Graphics",
+      "Tier": 2,
+      "Risk": "Moderate",
+      "Description": "Disables DWM Multiplane Overlay composition (OverlayTestMode = 5) to fix Optimus/NVIDIA alt-tab black screens and browser video flicker.",
+      "TradeOffNote": "All desktop and windowed composition routes through DWM instead of hardware overlay planes.",
+      "RequiresReboot": true,
+      "HomeEffective": true,
+      "RecommendedBaseline": false,
+      "Operations": [
+        {
+          "Type": "Registry",
+          "Hive": "HKLM",
+          "Path": "SOFTWARE\\Microsoft\\Windows\\Dwm",
+          "ValueName": "OverlayTestMode",
+          "ValueType": "DWord",
+          "ApplyValue": "5",
+          "DefaultValue": "0",
+          "AbsentOnDefault": true
+        }
+      ]
+    },
+    {
+      "Id": "storage.search_manual",
+      "Name": "Disable Windows Search Indexer (WSearch)",
+      "Category": "Storage",
+      "Tier": 2,
+      "Risk": "Moderate",
+      "Description": "Disables WSearch so background file indexing never saturates the 5400 RPM SSHD.",
+      "TradeOffNote": "Start Menu and File Explorer file-content search index is disabled.",
+      "RequiresReboot": false,
+      "HomeEffective": true,
+      "RecommendedBaseline": false,
+      "Operations": [
+        {
+          "Type": "Service",
+          "ServiceName": "WSearch",
+          "ApplyStartType": "Disabled",
+          "DefaultStartType": "delayed-auto"
+        }
+      ]
+    },
+    {
+      "Id": "power.hibernation_off",
+      "Name": "Disable Hibernation File (hiberfil.sys)",
+      "Category": "Power",
+      "Tier": 2,
+      "Risk": "Moderate",
+      "Description": "Runs powercfg /hibernate off to reclaim several gigabytes of SSHD space and prevent hibernation file writes.",
+      "TradeOffNote": "Windows Hibernate sleep state and Fast Startup are unavailable while hibernation is off.",
+      "RequiresReboot": false,
+      "HomeEffective": true,
+      "RecommendedBaseline": false,
+      "Operations": [
+        {
+          "Type": "BoundedCli",
+          "CliCommand": "powercfg",
+          "CliArgsApply": "/hibernate off",
+          "CliArgsRevert": "/hibernate on",
+          "CliCheckCommand": "powercfg",
+          "CliCheckExpected": "Hibernation has not been enabled"
+        }
+      ]
+    },
+    {
+      "Id": "ram.edge_background_off",
+      "Name": "Disable Edge Startup Boost & Background Mode",
+      "Category": "Memory",
+      "Tier": 1,
+      "Risk": "Low",
+      "Description": "Prevents Microsoft Edge from pre-launching at boot and staying resident in the background on an 8 GB RAM system.",
+      "TradeOffNote": "Edge cold-start takes slightly longer when manually opened, instead of holding RAM in the background.",
+      "RequiresReboot": false,
+      "HomeEffective": true,
+      "RecommendedBaseline": true,
+      "Operations": [
+        {
+          "Type": "Registry",
+          "Hive": "HKLM",
+          "Path": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "ValueName": "StartupBoostEnabled",
+          "ValueType": "DWord",
+          "ApplyValue": "0",
+          "DefaultValue": "1",
+          "AbsentOnDefault": true
+        },
+        {
+          "Type": "Registry",
+          "Hive": "HKLM",
+          "Path": "SOFTWARE\\Policies\\Microsoft\\Edge",
+          "ValueName": "BackgroundModeEnabled",
+          "ValueType": "DWord",
+          "ApplyValue": "0",
+          "DefaultValue": "1",
+          "AbsentOnDefault": true
+        }
+      ]
+    },
+    {
+      "Id": "qol.transparency_off",
+      "Name": "Disable Desktop Acrylic Transparency",
+      "Category": "QoL",
+      "Tier": 2,
+      "Risk": "Low",
+      "Description": "Disables DWM acrylic/Mica transparency effects to reduce dwm.exe RAM and Intel UHD 630 GPU composition overhead.",
+      "TradeOffNote": "Taskbar and Start Menu use solid dark surfaces instead of translucent blur.",
+      "RequiresReboot": false,
+      "HomeEffective": true,
+      "RecommendedBaseline": false,
+      "Operations": [
+        {
+          "Type": "Registry",
+          "Hive": "HKCU",
+          "Path": "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+          "ValueName": "EnableTransparency",
+          "ValueType": "DWord",
+          "ApplyValue": "0",
+          "DefaultValue": "1",
+          "AbsentOnDefault": false
+        }
+      ]
+    },
+    {
+      "Id": "qol.search_webview_widgets_off",
+      "Name": "Disable Search Web/Bing & Taskbar Widgets",
+      "Category": "Memory",
+      "Tier": 2,
+      "Risk": "Low",
+      "Description": "Disables Bing web search in Start (preventing SearchHost from spawning msedgewebview2 RAM bloat) and turns off Taskbar Widgets.",
+      "TradeOffNote": "Start Menu searches local apps/settings only (no web results or Widgets board).",
+      "RequiresReboot": false,
+      "HomeEffective": true,
+      "RecommendedBaseline": false,
+      "Operations": [
+        {
+          "Type": "Registry",
+          "Hive": "HKCU",
+          "Path": "Software\\Policies\\Microsoft\\Windows\\Explorer",
+          "ValueName": "DisableSearchBoxSuggestions",
+          "ValueType": "DWord",
+          "ApplyValue": "1",
+          "DefaultValue": "0",
+          "AbsentOnDefault": true
+        },
+        {
+          "Type": "Registry",
+          "Hive": "HKCU",
+          "Path": "Software\\Microsoft\\Windows\\CurrentVersion\\Search",
+          "ValueName": "BingSearchEnabled",
+          "ValueType": "DWord",
+          "ApplyValue": "0",
+          "DefaultValue": "1",
+          "AbsentOnDefault": true
+        },
+        {
+          "Type": "Registry",
+          "Hive": "HKCU",
+          "Path": "Software\\Microsoft\\Windows\\CurrentVersion\\SearchSettings",
+          "ValueName": "IsDynamicSearchBoxEnabled",
+          "ValueType": "DWord",
+          "ApplyValue": "0",
+          "DefaultValue": "1",
+          "AbsentOnDefault": false
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+# Build artifacts & binaries
+build/
+*.exe
+*.dll
+*.pdb
+*.zip
+*.log
+
+# Visual Studio / Editor / OS files
+.vs/
+*.user
+*.suo
+Thumbs.db
+Desktop.ini
