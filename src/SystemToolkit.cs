@@ -166,8 +166,8 @@ namespace WinTune
             RegexOptions.Compiled);
 
         private static readonly Regex PowerSchemeLineRegex = new Regex(
-            @"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s*\(([^)]+)\)",
-            RegexOptions.Compiled);
+            @"([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\s*\((.+)\)\s*\*?\s*$",
+            RegexOptions.Compiled | RegexOptions.Multiline);
 
         #region P/Invoke Declarations
 
@@ -1310,7 +1310,8 @@ namespace WinTune
             int clamped = Math.Max(5, Math.Min(100, targetPercent));
             string psScript = string.Format(
                 "$prev = [int](Get-MpPreference).ScanAvgCPULoadFactor; " +
-                "Set-MpPreference -ScanAvgCPULoadFactor {0}; " +
+                "if ($prev -lt 1 -or $prev -gt 100) {{ throw \"Unexpected ScanAvgCPULoadFactor: $prev\" }}; " +
+                "if ($prev -ne {0}) {{ Set-MpPreference -ScanAvgCPULoadFactor {0} }}; " +
                 "Write-Output (\"PREV=\" + $prev)",
                 clamped);
 
@@ -1326,17 +1327,27 @@ namespace WinTune
                     if (line.StartsWith("PREV=", StringComparison.OrdinalIgnoreCase))
                     {
                         int parsed;
-                        if (int.TryParse(line.Substring(5), out parsed))
+                        if (int.TryParse(line.Substring(5), out parsed) && parsed >= 1 && parsed <= 100)
                         {
                             previousPercent = parsed;
                         }
                     }
                 }
-                msg = string.Format("Set Defender ScanAvgCPULoadFactor to {0}% (previous={1}%).", clamped, previousPercent);
-                return true;
+                if (previousPercent > 0)
+                {
+                    msg = string.Format("Set Defender ScanAvgCPULoadFactor to {0}% (previous={1}%).", clamped, previousPercent);
+                    AuditLogger.Log("SetDefenderScanCpu", clamped + "%", "Success", msg);
+                    return true;
+                }
+
+                msg = string.Format("Defender ScanAvgCPULoadFactor updated to {0}%, but previous value could not be parsed.", clamped);
+                AuditLogger.Log("SetDefenderScanCpu", clamped + "%", "Warning", msg);
+                return false;
             }
 
-            msg = "Failed to set Defender ScanAvgCPULoadFactor.";
+            string errText = !string.IsNullOrWhiteSpace(stdErr) ? stdErr.Trim() : stdOut.Trim();
+            msg = "Failed to set Defender ScanAvgCPULoadFactor: " + (string.IsNullOrEmpty(errText) ? "Exit " + exitCode : errText);
+            AuditLogger.Log("SetDefenderScanCpu", clamped + "%", "Failed", msg);
             return false;
         }
 
@@ -1350,9 +1361,12 @@ namespace WinTune
             if (RunPowerShell(psScript, 15000, out exitCode, out stdOut, out stdErr) && exitCode == 0)
             {
                 msg = string.Format("Restored Defender ScanAvgCPULoadFactor to {0}%.", clamped);
+                AuditLogger.Log("RestoreDefenderScanCpu", clamped + "%", "Success", msg);
                 return true;
             }
-            msg = "Failed to restore Defender ScanAvgCPULoadFactor.";
+            string errText = !string.IsNullOrWhiteSpace(stdErr) ? stdErr.Trim() : stdOut.Trim();
+            msg = "Failed to restore Defender ScanAvgCPULoadFactor: " + (string.IsNullOrEmpty(errText) ? "Exit " + exitCode : errText);
+            AuditLogger.Log("RestoreDefenderScanCpu", clamped + "%", "Failed", msg);
             return false;
         }
 
@@ -1996,6 +2010,13 @@ namespace WinTune
         /// </summary>
         public static bool ActivateProfile(string profileName, AppConfig config, out string msg)
         {
+            bool overlayChanged;
+            return ActivateProfile(profileName, config, out overlayChanged, out msg);
+        }
+
+        public static bool ActivateProfile(string profileName, AppConfig config, out bool overlayChanged, out string msg)
+        {
+            overlayChanged = false;
             string normalized = (profileName ?? "Balanced").Trim();
             bool thermalSafe = (config != null) ? config.ThermalSafeBoostLimit : true;
             string gamingGuid;
@@ -2023,6 +2044,7 @@ namespace WinTune
             {
                 string overlayMsg;
                 bool overlayOk = SetActivePowerOverlay(targetOverlayGuid, out overlayMsg);
+                overlayChanged = overlayOk;
                 if (config != null)
                 {
                     config.ActiveProfile = targetLabel;

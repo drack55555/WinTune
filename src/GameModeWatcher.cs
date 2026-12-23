@@ -719,11 +719,15 @@ namespace WinTune
             List<string> notes = new List<string>();
 
             string planMsg;
-            if (SystemToolkit.ActivateProfile("Gaming", config, out planMsg))
+            bool overlayChanged;
+            if (SystemToolkit.ActivateProfile("Gaming", config, out overlayChanged, out planMsg))
             {
-                _changedPowerOverlayByUs = true;
                 notes.Add("Power=Gaming(AC)");
-                notes.Add("PowerMode=BestPerformance");
+                if (overlayChanged)
+                {
+                    _changedPowerOverlayByUs = true;
+                    notes.Add("PowerMode=BestPerformance");
+                }
             }
 
             try
@@ -808,10 +812,13 @@ namespace WinTune
 
             if (_changedPowerOverlayByUs)
             {
+                string restoreOverlayGuid = !string.IsNullOrWhiteSpace(_previousPowerOverlayGuid)
+                    ? _previousPowerOverlayGuid
+                    : SystemToolkit.OverlayBalancedGuid;
                 string overlayMsg;
-                if (SystemToolkit.SetActivePowerOverlay(SystemToolkit.OverlayBalancedGuid, out overlayMsg))
+                if (SystemToolkit.SetActivePowerOverlay(restoreOverlayGuid, out overlayMsg))
                 {
-                    notes.Add("PowerMode=Balanced");
+                    notes.Add("PowerMode=" + SystemToolkit.GetOverlayFriendlyName(restoreOverlayGuid).Replace(" ", string.Empty));
                 }
                 _changedPowerOverlayByUs = false;
                 _previousPowerOverlayGuid = null;
@@ -915,8 +922,11 @@ namespace WinTune
                     }
                     if (st.ChangedPowerOverlayByUs)
                     {
+                        string restoreOverlayGuid = !string.IsNullOrWhiteSpace(st.PreviousPowerOverlayGuid)
+                            ? st.PreviousPowerOverlayGuid
+                            : SystemToolkit.OverlayBalancedGuid;
                         string overlayMsg;
-                        SystemToolkit.SetActivePowerOverlay(SystemToolkit.OverlayBalancedGuid, out overlayMsg);
+                        SystemToolkit.SetActivePowerOverlay(restoreOverlayGuid, out overlayMsg);
                     }
                     if (st.PausedSysMainByUs)
                     {
@@ -959,14 +969,17 @@ namespace WinTune
 
             if (!string.IsNullOrWhiteSpace(targetProc))
             {
-                List<string> existing = SystemToolkit.GetDefenderProcessExclusions();
-                bool alreadyExcluded = false;
-                for (int i = 0; i < existing.Count; i++)
+                bool alreadyExcluded = IsPathCoveredByExclusions(targetProc, SystemToolkit.GetDefenderExclusions());
+                if (!alreadyExcluded)
                 {
-                    if (string.Equals(existing[i], targetProc, StringComparison.OrdinalIgnoreCase))
+                    List<string> existing = SystemToolkit.GetDefenderProcessExclusions();
+                    for (int i = 0; i < existing.Count; i++)
                     {
-                        alreadyExcluded = true;
-                        break;
+                        if (string.Equals(existing[i], targetProc, StringComparison.OrdinalIgnoreCase))
+                        {
+                            alreadyExcluded = true;
+                            break;
+                        }
                     }
                 }
 
@@ -993,6 +1006,59 @@ namespace WinTune
             }
 
             return changed;
+        }
+
+        private static bool IsPathCoveredByExclusions(string targetPath, List<string> folderExclusions)
+        {
+            if (string.IsNullOrWhiteSpace(targetPath) || folderExclusions == null || folderExclusions.Count == 0)
+            {
+                return false;
+            }
+
+            // Only full rooted paths can be reliably matched against folder exclusions.
+            if (!Path.IsPathRooted(targetPath))
+            {
+                return false;
+            }
+
+            string normalizedTarget;
+            try
+            {
+                normalizedTarget = Path.GetFullPath(targetPath);
+            }
+            catch
+            {
+                return false;
+            }
+
+            for (int i = 0; i < folderExclusions.Count; i++)
+            {
+                string folder = folderExclusions[i];
+                if (string.IsNullOrWhiteSpace(folder))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    string normalizedFolder = Path.GetFullPath(folder).TrimEnd('\\', '/');
+                    if (normalizedFolder.Length == 0)
+                    {
+                        continue;
+                    }
+
+                    if (string.Equals(normalizedTarget, normalizedFolder, StringComparison.OrdinalIgnoreCase) ||
+                        normalizedTarget.StartsWith(normalizedFolder + "\\", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+                catch
+                {
+                }
+            }
+
+            return false;
         }
 
         private static bool RestoreInGameDefenderRelief(string tempProcess, int? prevScanCpuLoad)

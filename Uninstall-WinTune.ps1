@@ -25,9 +25,9 @@ Start-Sleep -Milliseconds 400
 if ($RestoreDefaults) {
     if (Test-Path $InstalledExe) {
         Write-Host "Restoring Windows defaults via WinTune --restore-all..."
-        & $InstalledExe --restore-all
-        if ($LASTEXITCODE -ne 0) {
-            Write-Warning "WinTune --restore-all exited with code $LASTEXITCODE."
+        $restoreProc = Start-Process -FilePath $InstalledExe -ArgumentList "--restore-all" -Wait -PassThru -NoNewWindow
+        if ($restoreProc.ExitCode -ne 0) {
+            Write-Warning "WinTune --restore-all exited with code $($restoreProc.ExitCode)."
         }
     } else {
         Write-Warning "WinTune.exe not found at $InstalledExe; skipping --restore-all."
