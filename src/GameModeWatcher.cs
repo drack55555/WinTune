@@ -43,7 +43,11 @@ namespace WinTune
         private int _isPollingFlag = 0;
         private volatile bool _disposed = false;
         private string _previousPowerPlanGuid = null;
+        private string _previousPowerOverlayGuid = null;
+        private bool _changedPowerOverlayByUs = false;
         private bool _pausedSysMainByUs = false;
+        private string _tempExcludedGameProcess = null;
+        private int? _previousDefenderScanCpuLoad = null;
         private int _activeGamePid = 0;
         private DateTime _lastStandbyPurgeUtc = DateTime.MinValue;
         private DateTime _lastConfigWriteUtc = DateTime.MinValue;
@@ -121,7 +125,12 @@ namespace WinTune
 
             lock (_pollLock)
             {
-                if (IsGameActive || !string.IsNullOrEmpty(_previousPowerPlanGuid) || _pausedSysMainByUs)
+                if (IsGameActive ||
+                    !string.IsNullOrEmpty(_previousPowerPlanGuid) ||
+                    _changedPowerOverlayByUs ||
+                    _pausedSysMainByUs ||
+                    !string.IsNullOrEmpty(_tempExcludedGameProcess) ||
+                    _previousDefenderScanCpuLoad.HasValue)
                 {
                     DeactivateGameMode("Watcher stopped");
                 }
@@ -243,6 +252,20 @@ namespace WinTune
                 ShowTrayBalloon("WinTune Standby Purge", detail, ok ? ToolTipIcon.Info : ToolTipIcon.Warning);
             };
             _trayMenu.Items.Add(purgeItem);
+
+            ToolStripMenuItem defenderItem = new ToolStripMenuItem("Pause/Resume Defender (Windows Security)...");
+            defenderItem.Click += delegate(object sender, EventArgs e)
+            {
+                string detail;
+                bool ok = SystemToolkit.OpenDefenderThreatSettings(out detail);
+                LastActionNote = detail;
+                RaiseStatusChanged();
+                if (!ok)
+                {
+                    ShowTrayBalloon("WinTune Defender Shortcut", detail, ToolTipIcon.Warning);
+                }
+            };
+            _trayMenu.Items.Add(defenderItem);
 
             _pauseMenuItem = new ToolStripMenuItem("Pause Auto Game Mode");
             _pauseMenuItem.Click += delegate(object sender, EventArgs e)
@@ -687,12 +710,20 @@ namespace WinTune
                 _previousPowerPlanGuid = prevGuid;
             }
 
+            string prevOverlayGuid;
+            if (SystemToolkit.GetActivePowerOverlay(out prevOverlayGuid) && !string.IsNullOrEmpty(prevOverlayGuid))
+            {
+                _previousPowerOverlayGuid = prevOverlayGuid;
+            }
+
             List<string> notes = new List<string>();
 
             string planMsg;
             if (SystemToolkit.ActivateProfile("Gaming", config, out planMsg))
             {
+                _changedPowerOverlayByUs = true;
                 notes.Add("Power=Gaming(AC)");
+                notes.Add("PowerMode=BestPerformance");
             }
 
             try
@@ -733,6 +764,14 @@ namespace WinTune
                 }
             }
 
+            if (config.AutoDefenderGameModeEnabled)
+            {
+                if (ApplyInGameDefenderRelief(gameProcess, gameName))
+                {
+                    notes.Add("Defender=GameMode");
+                }
+            }
+
             IsGameActive = true;
             ActiveGameName = gameName ?? string.Empty;
             try
@@ -767,6 +806,17 @@ namespace WinTune
                 _previousPowerPlanGuid = null;
             }
 
+            if (_changedPowerOverlayByUs)
+            {
+                string overlayMsg;
+                if (SystemToolkit.SetActivePowerOverlay(SystemToolkit.OverlayBalancedGuid, out overlayMsg))
+                {
+                    notes.Add("PowerMode=Balanced");
+                }
+                _changedPowerOverlayByUs = false;
+                _previousPowerOverlayGuid = null;
+            }
+
             if (_pausedSysMainByUs)
             {
                 if (TryResumeSysMain())
@@ -775,6 +825,13 @@ namespace WinTune
                 }
                 _pausedSysMainByUs = false;
             }
+
+            if (RestoreInGameDefenderRelief(_tempExcludedGameProcess, _previousDefenderScanCpuLoad))
+            {
+                notes.Add("Defender=Restored");
+            }
+            _tempExcludedGameProcess = null;
+            _previousDefenderScanCpuLoad = null;
 
             IsGameActive = false;
             ActiveGameName = string.Empty;
@@ -795,7 +852,11 @@ namespace WinTune
         private class TrayRecoveryState
         {
             public string PreviousPowerPlanGuid { get; set; }
+            public string PreviousPowerOverlayGuid { get; set; }
+            public bool ChangedPowerOverlayByUs { get; set; }
             public bool PausedSysMainByUs { get; set; }
+            public string TempExcludedGameProcess { get; set; }
+            public int? PreviousDefenderScanCpuLoad { get; set; }
         }
 
         private void SaveTrayRecoveryState()
@@ -808,7 +869,11 @@ namespace WinTune
                 }
                 TrayRecoveryState st = new TrayRecoveryState();
                 st.PreviousPowerPlanGuid = _previousPowerPlanGuid ?? string.Empty;
+                st.PreviousPowerOverlayGuid = _previousPowerOverlayGuid ?? string.Empty;
+                st.ChangedPowerOverlayByUs = _changedPowerOverlayByUs;
                 st.PausedSysMainByUs = _pausedSysMainByUs;
+                st.TempExcludedGameProcess = _tempExcludedGameProcess ?? string.Empty;
+                st.PreviousDefenderScanCpuLoad = _previousDefenderScanCpuLoad;
                 File.WriteAllText(TrayStateFilePath, JsonHelper.Serialize(st), Utf8NoBom);
             }
             catch
@@ -848,18 +913,111 @@ namespace WinTune
                         string restoreMsg;
                         SystemToolkit.SetActivePowerPlan(st.PreviousPowerPlanGuid, out restoreMsg);
                     }
+                    if (st.ChangedPowerOverlayByUs)
+                    {
+                        string overlayMsg;
+                        SystemToolkit.SetActivePowerOverlay(SystemToolkit.OverlayBalancedGuid, out overlayMsg);
+                    }
                     if (st.PausedSysMainByUs)
                     {
                         TryResumeSysMain();
                     }
+                    RestoreInGameDefenderRelief(st.TempExcludedGameProcess, st.PreviousDefenderScanCpuLoad);
                     AuditLogger.Log("AutoGameMode", "Recovery", "Restored",
-                        "Restored previous power plan / SysMain from interrupted tray session.");
+                        "Restored previous power plan / SysMain / Defender state from interrupted tray session.");
                 }
                 ClearTrayRecoveryState();
             }
             catch
             {
             }
+        }
+
+        private bool ApplyInGameDefenderRelief(Process gameProcess, string gameName)
+        {
+            bool changed = false;
+
+            string targetProc = null;
+            try
+            {
+                if (gameProcess != null && !gameProcess.HasExited)
+                {
+                    targetProc = SystemToolkit.TryGetProcessImagePath(gameProcess.Id);
+                }
+            }
+            catch
+            {
+                targetProc = null;
+            }
+
+            if (string.IsNullOrWhiteSpace(targetProc) && !string.IsNullOrWhiteSpace(gameName))
+            {
+                targetProc = gameName.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                    ? gameName
+                    : gameName + ".exe";
+            }
+
+            if (!string.IsNullOrWhiteSpace(targetProc))
+            {
+                List<string> existing = SystemToolkit.GetDefenderProcessExclusions();
+                bool alreadyExcluded = false;
+                for (int i = 0; i < existing.Count; i++)
+                {
+                    if (string.Equals(existing[i], targetProc, StringComparison.OrdinalIgnoreCase))
+                    {
+                        alreadyExcluded = true;
+                        break;
+                    }
+                }
+
+                if (!alreadyExcluded)
+                {
+                    string exclMsg;
+                    if (SystemToolkit.AddDefenderProcessExclusion(targetProc, out exclMsg))
+                    {
+                        _tempExcludedGameProcess = targetProc;
+                        changed = true;
+                    }
+                }
+            }
+
+            int prevCpu;
+            string cpuMsg;
+            if (SystemToolkit.SetDefenderScanCpuLoadFactor(5, out prevCpu, out cpuMsg))
+            {
+                if (prevCpu > 5)
+                {
+                    _previousDefenderScanCpuLoad = prevCpu;
+                    changed = true;
+                }
+            }
+
+            return changed;
+        }
+
+        private static bool RestoreInGameDefenderRelief(string tempProcess, int? prevScanCpuLoad)
+        {
+            bool restored = false;
+
+            if (!string.IsNullOrWhiteSpace(tempProcess))
+            {
+                string msg;
+                if (SystemToolkit.RemoveDefenderProcessExclusion(tempProcess, out msg))
+                {
+                    restored = true;
+                }
+            }
+
+            if (prevScanCpuLoad.HasValue && prevScanCpuLoad.Value > 5)
+            {
+                string msg;
+                if (SystemToolkit.RestoreDefenderScanCpuLoadFactor(prevScanCpuLoad.Value, out msg))
+                {
+                    restored = true;
+                }
+            }
+
+            return restored;
         }
 
         private bool TryPauseSysMain()

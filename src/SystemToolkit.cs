@@ -22,6 +22,15 @@ namespace WinTune
         public const string BalancedPlanGuid = "381b4222-f694-41f0-9685-ff5bb260df2e";
         public const string GamingPlanName = "WinTune Gaming (AC)";
         public const string BatteryPlanName = "WinTune Battery";
+        public const string OverlayBalancedGuid = "00000000-0000-0000-0000-000000000000";
+        public const string OverlayBestPerformanceGuid = "ded574b5-45a0-4f42-8737-46345c09c238";
+        public const string OverlayBestEfficiencyGuid = "961cc777-2547-4f9d-8174-7d86181b8a7a";
+
+        [DllImport("powrprof.dll", EntryPoint = "PowerGetActualOverlayScheme")]
+        private static extern uint PowerGetActualOverlayScheme(out Guid actualOverlayGuid);
+
+        [DllImport("powrprof.dll", EntryPoint = "PowerSetActiveOverlayScheme")]
+        private static extern uint PowerSetActiveOverlayScheme(Guid overlaySchemeGuid);
 
         private static readonly string ConfigFilePath = Path.Combine(AuditLogger.DataDir, "config.json");
         private static readonly Encoding Utf8NoBom = new UTF8Encoding(false);
@@ -83,7 +92,6 @@ namespace WinTune
             "ZuneMusic",
             "ZuneVideo",
             "CrossDevice",
-            "MSTeams",
             "StickyNotes",
             "OneNote"
         };
@@ -1053,6 +1061,16 @@ namespace WinTune
         /// </summary>
         public static List<string> GetDefenderExclusions()
         {
+            return GetDefenderExclusionList(@"SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths", "ExclusionPath");
+        }
+
+        public static List<string> GetDefenderProcessExclusions()
+        {
+            return GetDefenderExclusionList(@"SOFTWARE\Microsoft\Windows Defender\Exclusions\Processes", "ExclusionProcess");
+        }
+
+        private static List<string> GetDefenderExclusionList(string regSubKey, string mpProperty)
+        {
             List<string> exclusions = new List<string>();
             HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             bool registrySucceeded = false;
@@ -1060,7 +1078,7 @@ namespace WinTune
             try
             {
                 using (RegistryKey hklm = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegistryView.Registry64))
-                using (RegistryKey key = hklm.OpenSubKey(@"SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths", false))
+                using (RegistryKey key = hklm.OpenSubKey(regSubKey, false))
                 {
                     if (key != null)
                     {
@@ -1092,7 +1110,8 @@ namespace WinTune
                 int exitCode;
                 string stdOut;
                 string stdErr;
-                if (RunPowerShell("(Get-MpPreference).ExclusionPath", 10000, out exitCode, out stdOut, out stdErr) && exitCode == 0)
+                string ps = string.Format("(Get-MpPreference).{0}", mpProperty);
+                if (RunPowerShell(ps, 10000, out exitCode, out stdOut, out stdErr) && exitCode == 0)
                 {
                     string[] lines = stdOut.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
                     for (int i = 0; i < lines.Length; i++)
@@ -1111,25 +1130,35 @@ namespace WinTune
 
         public static bool AddDefenderExclusion(string folderPath, out string msg)
         {
-            return ModifyDefenderExclusion(folderPath, true, out msg);
+            return ModifyDefenderExclusionCore("-ExclusionPath", folderPath, true, "Defender exclusion", out msg);
         }
 
         public static bool RemoveDefenderExclusion(string folderPath, out string msg)
         {
-            return ModifyDefenderExclusion(folderPath, false, out msg);
+            return ModifyDefenderExclusionCore("-ExclusionPath", folderPath, false, "Defender exclusion", out msg);
         }
 
-        private static bool ModifyDefenderExclusion(string folderPath, bool add, out string msg)
+        public static bool AddDefenderProcessExclusion(string processNameOrPath, out string msg)
         {
-            if (string.IsNullOrWhiteSpace(folderPath))
+            return ModifyDefenderExclusionCore("-ExclusionProcess", processNameOrPath, true, "Defender process exclusion", out msg);
+        }
+
+        public static bool RemoveDefenderProcessExclusion(string processNameOrPath, out string msg)
+        {
+            return ModifyDefenderExclusionCore("-ExclusionProcess", processNameOrPath, false, "Defender process exclusion", out msg);
+        }
+
+        private static bool ModifyDefenderExclusionCore(string flagName, string target, bool add, string label, out string msg)
+        {
+            if (string.IsNullOrWhiteSpace(target))
             {
-                msg = "Folder path cannot be empty.";
+                msg = "Target cannot be empty.";
                 return false;
             }
 
-            string trimmed = folderPath.Trim();
+            string trimmed = target.Trim();
             string cmdlet = add ? "Add-MpPreference" : "Remove-MpPreference";
-            string psScript = string.Format("{0} -ExclusionPath {1}", cmdlet, EscapePsSingleQuoted(trimmed));
+            string psScript = string.Format("{0} {1} {2}", cmdlet, flagName, EscapePsSingleQuoted(trimmed));
 
             int exitCode;
             string stdOut;
@@ -1138,7 +1167,7 @@ namespace WinTune
 
             if (started && exitCode == 0)
             {
-                msg = string.Format("{0} Defender exclusion: {1}", add ? "Added" : "Removed", trimmed);
+                msg = string.Format("{0} {1}: {2}", add ? "Added" : "Removed", label, trimmed);
                 AuditLogger.Log(cmdlet, trimmed, "Success", msg);
                 return true;
             }
@@ -1148,8 +1177,182 @@ namespace WinTune
             {
                 errText = string.Format("PowerShell exited with code {0}.", exitCode);
             }
-            msg = string.Format("Failed to {0} Defender exclusion: {1}", add ? "add" : "remove", errText);
+            msg = string.Format("Failed to {0} {1}: {2}", add ? "add" : "remove", label, errText);
             AuditLogger.Log(cmdlet, trimmed, "Failed", msg);
+            return false;
+        }
+
+        /// <summary>
+        /// Opens Windows Security directly to Virus &amp; threat protection settings where Tamper-Protected
+        /// Real-Time Protection can be manually paused (Windows auto-resumes it later or on reboot).
+        /// </summary>
+        public static bool OpenDefenderThreatSettings(out string msg)
+        {
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = "windowsdefender://threatsettings/";
+                psi.UseShellExecute = true;
+                Process.Start(psi);
+                msg = "Opened Windows Security Threat Settings (toggle Real-time protection to pause; Windows auto-resumes it automatically).";
+                AuditLogger.Log("OpenDefenderUI", "windowsdefender://threatsettings/", "Success", msg);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                msg = "Could not open Windows Security settings: " + ex.Message;
+                AuditLogger.Log("OpenDefenderUI", "windowsdefender://threatsettings/", "Failed", msg);
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// Queries live Windows Defender real-time, tamper protection, and scan throttling state.
+        /// </summary>
+        public static DefenderStatusInfo GetDefenderStatus()
+        {
+            DefenderStatusInfo info = new DefenderStatusInfo();
+            string script =
+                "$s = Get-MpComputerStatus; $p = Get-MpPreference; " +
+                "Write-Output (\"RT=\" + [bool]$s.RealTimeProtectionEnabled); " +
+                "Write-Output (\"TP=\" + [bool]$s.IsTamperProtected); " +
+                "Write-Output (\"CPU=\" + [int]$p.ScanAvgCPULoadFactor); " +
+                "Write-Output (\"IDLE=\" + [bool]$p.ScanOnlyIfIdleEnabled); " +
+                "Write-Output (\"NOCQ=\" + [bool]$p.DisableCatchupQuickScan); " +
+                "Write-Output (\"NOCF=\" + [bool]$p.DisableCatchupFullScan)";
+
+            int exitCode;
+            string stdOut;
+            string stdErr;
+            if (!RunPowerShell(script, 12000, out exitCode, out stdOut, out stdErr) || exitCode != 0 || string.IsNullOrWhiteSpace(stdOut))
+            {
+                return info;
+            }
+
+            string[] lines = stdOut.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < lines.Length; i++)
+            {
+                string line = lines[i].Trim();
+                int eq = line.IndexOf('=');
+                if (eq <= 0)
+                {
+                    continue;
+                }
+                string k = line.Substring(0, eq).Trim();
+                string v = line.Substring(eq + 1).Trim();
+                if (string.Equals(k, "RT", StringComparison.OrdinalIgnoreCase))
+                {
+                    bool b;
+                    if (bool.TryParse(v, out b)) info.RealtimeEnabled = b;
+                }
+                else if (string.Equals(k, "TP", StringComparison.OrdinalIgnoreCase))
+                {
+                    bool b;
+                    if (bool.TryParse(v, out b)) info.TamperProtected = b;
+                }
+                else if (string.Equals(k, "CPU", StringComparison.OrdinalIgnoreCase))
+                {
+                    int n;
+                    if (int.TryParse(v, out n)) info.ScanAvgCpuLoadFactor = n;
+                }
+                else if (string.Equals(k, "IDLE", StringComparison.OrdinalIgnoreCase))
+                {
+                    bool b;
+                    if (bool.TryParse(v, out b)) info.ScanOnlyIfIdle = b;
+                }
+                else if (string.Equals(k, "NOCQ", StringComparison.OrdinalIgnoreCase))
+                {
+                    bool b;
+                    if (bool.TryParse(v, out b)) info.DisableCatchupQuickScan = b;
+                }
+                else if (string.Equals(k, "NOCF", StringComparison.OrdinalIgnoreCase))
+                {
+                    bool b;
+                    if (bool.TryParse(v, out b)) info.DisableCatchupFullScan = b;
+                }
+            }
+
+            info.QuerySucceeded = true;
+            return info;
+        }
+
+        /// <summary>
+        /// Configures supported Defender scan throttling (idle-only scans, no catch-up scans, low CPU cap)
+        /// or restores stock defaults without touching Real-Time Protection or Tamper Protection.
+        /// </summary>
+        public static bool SetDefenderLowImpactScanMode(bool enable, out string msg)
+        {
+            string psScript = enable
+                ? "Set-MpPreference -ScanOnlyIfIdleEnabled $true -DisableCatchupQuickScan $true -DisableCatchupFullScan $true -ScanAvgCPULoadFactor 10"
+                : "Set-MpPreference -ScanOnlyIfIdleEnabled $true -DisableCatchupQuickScan $false -DisableCatchupFullScan $false -ScanAvgCPULoadFactor 50";
+
+            int exitCode;
+            string stdOut;
+            string stdErr;
+            if (RunPowerShell(psScript, 15000, out exitCode, out stdOut, out stdErr) && exitCode == 0)
+            {
+                msg = enable
+                    ? "Applied Low-Impact Defender Scan Mode (Idle-only, Catch-up scans off, 10% CPU limit)."
+                    : "Restored Defender Scan Defaults (50% CPU limit, Catch-up scans enabled).";
+                AuditLogger.Log("SetDefenderScanMode", enable ? "LowImpact" : "StockDefaults", "Success", msg);
+                return true;
+            }
+
+            string errText = !string.IsNullOrWhiteSpace(stdErr) ? stdErr.Trim() : stdOut.Trim();
+            msg = "Failed to update Defender scan preferences: " + (string.IsNullOrEmpty(errText) ? "Exit " + exitCode : errText);
+            AuditLogger.Log("SetDefenderScanMode", enable ? "LowImpact" : "StockDefaults", "Failed", msg);
+            return false;
+        }
+
+        public static bool SetDefenderScanCpuLoadFactor(int targetPercent, out int previousPercent, out string msg)
+        {
+            previousPercent = -1;
+            int clamped = Math.Max(5, Math.Min(100, targetPercent));
+            string psScript = string.Format(
+                "$prev = [int](Get-MpPreference).ScanAvgCPULoadFactor; " +
+                "Set-MpPreference -ScanAvgCPULoadFactor {0}; " +
+                "Write-Output (\"PREV=\" + $prev)",
+                clamped);
+
+            int exitCode;
+            string stdOut;
+            string stdErr;
+            if (RunPowerShell(psScript, 15000, out exitCode, out stdOut, out stdErr) && exitCode == 0)
+            {
+                string[] lines = stdOut.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    string line = lines[i].Trim();
+                    if (line.StartsWith("PREV=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        int parsed;
+                        if (int.TryParse(line.Substring(5), out parsed))
+                        {
+                            previousPercent = parsed;
+                        }
+                    }
+                }
+                msg = string.Format("Set Defender ScanAvgCPULoadFactor to {0}% (previous={1}%).", clamped, previousPercent);
+                return true;
+            }
+
+            msg = "Failed to set Defender ScanAvgCPULoadFactor.";
+            return false;
+        }
+
+        public static bool RestoreDefenderScanCpuLoadFactor(int percent, out string msg)
+        {
+            int clamped = Math.Max(5, Math.Min(100, percent));
+            string psScript = string.Format("Set-MpPreference -ScanAvgCPULoadFactor {0}", clamped);
+            int exitCode;
+            string stdOut;
+            string stdErr;
+            if (RunPowerShell(psScript, 15000, out exitCode, out stdOut, out stdErr) && exitCode == 0)
+            {
+                msg = string.Format("Restored Defender ScanAvgCPULoadFactor to {0}%.", clamped);
+                return true;
+            }
+            msg = "Failed to restore Defender ScanAvgCPULoadFactor.";
             return false;
         }
 
@@ -1800,32 +2003,105 @@ namespace WinTune
             EnsureWinTunePowerPlans(thermalSafe, false, out gamingGuid, out batteryGuid);
 
             string targetGuid = BalancedPlanGuid;
+            string targetOverlayGuid = OverlayBalancedGuid;
             string targetLabel = "Balanced";
 
             if (normalized.IndexOf("Gaming", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 targetGuid = !string.IsNullOrEmpty(gamingGuid) ? gamingGuid : BalancedPlanGuid;
+                targetOverlayGuid = OverlayBestPerformanceGuid;
                 targetLabel = "Gaming";
             }
             else if (normalized.IndexOf("Battery", StringComparison.OrdinalIgnoreCase) >= 0)
             {
                 targetGuid = !string.IsNullOrEmpty(batteryGuid) ? batteryGuid : BalancedPlanGuid;
+                targetOverlayGuid = OverlayBestEfficiencyGuid;
                 targetLabel = "Battery";
             }
 
             if (SetActivePowerPlan(targetGuid, out msg))
             {
+                string overlayMsg;
+                bool overlayOk = SetActivePowerOverlay(targetOverlayGuid, out overlayMsg);
                 if (config != null)
                 {
                     config.ActiveProfile = targetLabel;
                 }
-                msg = string.Format("Activated '{0}' power profile ({1}).", targetLabel, targetGuid);
+                msg = overlayOk
+                    ? string.Format("Activated '{0}' power profile ({1}) and Power Mode overlay ({2}).", targetLabel, targetGuid, GetOverlayFriendlyName(targetOverlayGuid))
+                    : string.Format("Activated '{0}' power profile ({1}); overlay unchanged ({2}).", targetLabel, targetGuid, overlayMsg);
                 AuditLogger.Log("ActivateProfile", targetLabel, "Success", msg);
                 return true;
             }
 
             AuditLogger.Log("ActivateProfile", targetLabel, "Failed", msg);
             return false;
+        }
+
+        public static string GetOverlayFriendlyName(string guid)
+        {
+            if (string.Equals(guid, OverlayBestPerformanceGuid, StringComparison.OrdinalIgnoreCase))
+            {
+                return "Best performance";
+            }
+            if (string.Equals(guid, OverlayBestEfficiencyGuid, StringComparison.OrdinalIgnoreCase))
+            {
+                return "Best power efficiency";
+            }
+            return "Balanced";
+        }
+
+        public static bool GetActivePowerOverlay(out string guid)
+        {
+            guid = string.Empty;
+            try
+            {
+                Guid actualGuid;
+                uint rc = PowerGetActualOverlayScheme(out actualGuid);
+                if (rc == 0)
+                {
+                    guid = actualGuid.ToString("d").ToLowerInvariant();
+                    return true;
+                }
+            }
+            catch
+            {
+            }
+            return false;
+        }
+
+        public static bool SetActivePowerOverlay(string guid, out string msg)
+        {
+            if (string.IsNullOrWhiteSpace(guid))
+            {
+                msg = "Power Mode overlay GUID cannot be empty.";
+                return false;
+            }
+
+            Guid parsed;
+            if (!Guid.TryParse(guid.Trim(), out parsed))
+            {
+                msg = string.Format("Invalid Power Mode overlay GUID: {0}", guid);
+                return false;
+            }
+
+            try
+            {
+                uint rc = PowerSetActiveOverlayScheme(parsed);
+                if (rc == 0)
+                {
+                    msg = string.Format("Power Mode overlay set to {0} ({1}).", GetOverlayFriendlyName(parsed.ToString("d")), parsed.ToString("d").ToLowerInvariant());
+                    return true;
+                }
+
+                msg = string.Format("PowerSetActiveOverlayScheme failed with code {0}.", rc);
+                return false;
+            }
+            catch (Exception ex)
+            {
+                msg = string.Format("PowerSetActiveOverlayScheme error: {0}", ex.Message);
+                return false;
+            }
         }
 
         public static bool SetActivePowerPlan(string guid, out string msg)
@@ -1890,6 +2166,7 @@ namespace WinTune
             AppConfig cfg = null;
             bool fileExists = File.Exists(ConfigFilePath);
             bool shouldSave = false;
+            string rawJson = null;
 
             if (fileExists)
             {
@@ -1909,8 +2186,8 @@ namespace WinTune
                             using (FileStream fs = new FileStream(ConfigFilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                             using (StreamReader reader = new StreamReader(fs, Utf8NoBom))
                             {
-                                string json = reader.ReadToEnd();
-                                cfg = JsonHelper.Deserialize<AppConfig>(json);
+                                rawJson = reader.ReadToEnd();
+                                cfg = JsonHelper.Deserialize<AppConfig>(rawJson);
                                 break;
                             }
                         }
@@ -1939,6 +2216,13 @@ namespace WinTune
                 cfg.MonitoredGames = new List<string>(DefaultMonitoredGames);
                 // Only write defaults to disk if config.json didn't exist yet; never clobber on transient read error.
                 shouldSave = !fileExists;
+            }
+            else if (!string.IsNullOrEmpty(rawJson) &&
+                     rawJson.IndexOf("AutoDefenderGameModeEnabled", StringComparison.OrdinalIgnoreCase) < 0)
+            {
+                // Migrate existing config files to enable automatic in-game Defender relief by default.
+                cfg.AutoDefenderGameModeEnabled = true;
+                shouldSave = true;
             }
 
             if (cfg.MonitoredGames == null)

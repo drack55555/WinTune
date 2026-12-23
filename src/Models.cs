@@ -121,6 +121,7 @@ namespace WinTune
         public bool AutoGameModeEnabled { get; set; }
         public bool AutoStandbyTrimEnabled { get; set; }
         public bool AutoPauseSysMain { get; set; }
+        public bool AutoDefenderGameModeEnabled { get; set; }
         public bool AutoTimerBoost { get; set; }
         public bool ThermalSafeBoostLimit { get; set; }
         public string ActiveProfile { get; set; }
@@ -134,9 +135,25 @@ namespace WinTune
             AutoGameModeEnabled = true;
             AutoStandbyTrimEnabled = true;
             AutoPauseSysMain = false;
+            AutoDefenderGameModeEnabled = true;
             AutoTimerBoost = false;
             ThermalSafeBoostLimit = true;
             ActiveProfile = "Balanced";
+        }
+    }
+
+    public class DefenderStatusInfo
+    {
+        public bool QuerySucceeded { get; set; }
+        public bool RealtimeEnabled { get; set; }
+        public bool TamperProtected { get; set; }
+        public int ScanAvgCpuLoadFactor { get; set; }
+        public bool ScanOnlyIfIdle { get; set; }
+        public bool DisableCatchupQuickScan { get; set; }
+        public bool DisableCatchupFullScan { get; set; }
+
+        public DefenderStatusInfo()
+        {
         }
     }
 

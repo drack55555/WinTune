@@ -108,6 +108,7 @@ namespace WinTune
         private TextBlock _tkMemCompVal;
         private TextBlock _tkLastAccessVal;
         private TextBlock _tkSvchostVal;
+        private TextBlock _defenderStatusLabel;
         private StackPanel _defenderListPanel;
         private StackPanel _bloatListPanel;
         private readonly List<BloatRowItem> _bloatRows = new List<BloatRowItem>();
@@ -117,6 +118,7 @@ namespace WinTune
         private CheckBox _chkAutoGameMode;
         private CheckBox _chkAutoStandby;
         private CheckBox _chkAutoSysMain;
+        private CheckBox _chkAutoDefenderGameMode;
         private CheckBox _chkThermalSafe;
         private TextBlock _trayStatusLabel;
         private StackPanel _gamesListPanel;
@@ -1243,8 +1245,69 @@ namespace WinTune
                 FontSize = 12,
                 Foreground = TextMuted,
                 TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 0, 0, 12)
+                Margin = new Thickness(0, 0, 0, 10)
             });
+
+            Border defCtrlBox = new Border
+            {
+                Background = BgCardHover,
+                BorderBrush = BorderBrushDark,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(12, 10, 12, 10),
+                Margin = new Thickness(0, 0, 0, 12)
+            };
+            StackPanel defCtrlStack = new StackPanel();
+            _defenderStatusLabel = new TextBlock
+            {
+                Text = "Checking Windows Defender status...",
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = TextPrimary,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 4)
+            };
+            defCtrlStack.Children.Add(_defenderStatusLabel);
+
+            defCtrlStack.Children.Add(new TextBlock
+            {
+                Text = "Windows Tamper Protection requires toggling Real-Time Protection manually in Windows Security (Windows auto-resumes it automatically later or on reboot).",
+                FontSize = 11,
+                Foreground = TextMuted,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 8)
+            });
+
+            StackPanel defCtrlBtns = new StackPanel { Orientation = Orientation.Horizontal };
+            Button openWinSecBtn = CreateStyledButton("Pause/Resume in Windows Security...", AccentAmber, Brushes.Black, AccentAmber);
+            openWinSecBtn.Margin = new Thickness(0, 0, 8, 0);
+            openWinSecBtn.Click += delegate(object s, RoutedEventArgs e)
+            {
+                string msg;
+                bool ok = SystemToolkit.OpenDefenderThreatSettings(out msg);
+                SetStatus(msg, ok ? StatusKind.Success : StatusKind.Error);
+                RefreshAuditLog();
+            };
+
+            Button lowImpactScanBtn = CreateStyledButton("Low-Impact Scans (10%)", AccentBlue, Brushes.White, AccentBlue);
+            lowImpactScanBtn.Margin = new Thickness(0, 0, 8, 0);
+            lowImpactScanBtn.Click += delegate(object s, RoutedEventArgs e)
+            {
+                ApplyDefenderScanModeAsync(true);
+            };
+
+            Button stockScanBtn = CreateStyledButton("Restore Scan Defaults", BgCard, TextPrimary, BorderBrushDark);
+            stockScanBtn.Click += delegate(object s, RoutedEventArgs e)
+            {
+                ApplyDefenderScanModeAsync(false);
+            };
+
+            defCtrlBtns.Children.Add(openWinSecBtn);
+            defCtrlBtns.Children.Add(lowImpactScanBtn);
+            defCtrlBtns.Children.Add(stockScanBtn);
+            defCtrlStack.Children.Add(defCtrlBtns);
+            defCtrlBox.Child = defCtrlStack;
+            defStack.Children.Add(defCtrlBox);
 
             _defenderListPanel = new StackPanel();
             defStack.Children.Add(_defenderListPanel);
@@ -1374,16 +1437,19 @@ namespace WinTune
             _chkAutoGameMode = CreateDarkCheckBox("Auto Game Mode Enabled (switch to WinTune Gaming AC & High Priority when a monitored game runs on AC)");
             _chkAutoStandby = CreateDarkCheckBox("Smart Standby Pre-Trim (<1800 MB free RAM & >1200 MB standby, max once per 15 min)");
             _chkAutoSysMain = CreateDarkCheckBox("Pause SysMain Only In-Game (resumes automatically when the game exits)");
+            _chkAutoDefenderGameMode = CreateDarkCheckBox("Reduce Windows Defender Impact In-Game (temporarily exclude active game .exe & cap scan CPU at 5%, restored on exit)");
             _chkThermalSafe = CreateDarkCheckBox("Thermal-Safe i5-8300H Boost (avoid aggressive 100% idle floor & respect battery thermal limits)");
 
             _chkAutoGameMode.IsChecked = _config.AutoGameModeEnabled;
             _chkAutoStandby.IsChecked = _config.AutoStandbyTrimEnabled;
             _chkAutoSysMain.IsChecked = _config.AutoPauseSysMain;
+            _chkAutoDefenderGameMode.IsChecked = _config.AutoDefenderGameModeEnabled;
             _chkThermalSafe.IsChecked = _config.ThermalSafeBoostLimit;
 
             gmStack.Children.Add(_chkAutoGameMode);
             gmStack.Children.Add(_chkAutoStandby);
             gmStack.Children.Add(_chkAutoSysMain);
+            gmStack.Children.Add(_chkAutoDefenderGameMode);
             gmStack.Children.Add(_chkThermalSafe);
 
             StackPanel gmBtns = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 14, 0, 0) };
@@ -1980,6 +2046,7 @@ namespace WinTune
         {
             ThreadPool.QueueUserWorkItem(delegate(object state)
             {
+                DefenderStatusInfo defStatus = SystemToolkit.GetDefenderStatus();
                 List<string> detected = SystemToolkit.DetectGameFolders();
                 List<string> excluded = SystemToolkit.GetDefenderExclusions();
 
@@ -2006,7 +2073,51 @@ namespace WinTune
 
                 Dispatcher.BeginInvoke(new Action(delegate
                 {
+                    UpdateDefenderStatusLabel(defStatus);
                     RenderDefenderFolders(allFolders, excludedSet);
+                }));
+            });
+        }
+
+        private void UpdateDefenderStatusLabel(DefenderStatusInfo st)
+        {
+            if (_defenderStatusLabel == null)
+            {
+                return;
+            }
+            if (st == null || !st.QuerySucceeded)
+            {
+                _defenderStatusLabel.Text = "Windows Defender status unavailable.";
+                _defenderStatusLabel.Foreground = TextMuted;
+                return;
+            }
+
+            string rtText = st.RealtimeEnabled ? "Active" : "Paused (Windows auto-resumes)";
+            string tpText = st.TamperProtected ? "Tamper Protected" : "Tamper Off";
+            string catchupText = (st.DisableCatchupQuickScan && st.DisableCatchupFullScan) ? "Off" : "On";
+            _defenderStatusLabel.Text = string.Format(
+                "Real-Time: {0} ({1})  |  Scan CPU Cap: {2}%  |  Idle-Only: {3}  |  Catch-Up Scans: {4}",
+                rtText,
+                tpText,
+                st.ScanAvgCpuLoadFactor,
+                st.ScanOnlyIfIdle ? "Yes" : "No",
+                catchupText);
+            _defenderStatusLabel.Foreground = st.RealtimeEnabled ? AccentGreen : AccentAmber;
+        }
+
+        private void ApplyDefenderScanModeAsync(bool lowImpact)
+        {
+            SetStatus(lowImpact ? "Applying Low-Impact Defender Scan Mode..." : "Restoring Defender Scan Defaults...", StatusKind.Busy);
+            ThreadPool.QueueUserWorkItem(delegate(object state)
+            {
+                string msg;
+                bool ok = SystemToolkit.SetDefenderLowImpactScanMode(lowImpact, out msg);
+                DefenderStatusInfo st = SystemToolkit.GetDefenderStatus();
+                Dispatcher.BeginInvoke(new Action(delegate
+                {
+                    UpdateDefenderStatusLabel(st);
+                    SetStatus(msg, ok ? StatusKind.Success : StatusKind.Error);
+                    RefreshAuditLog();
                 }));
             });
         }
@@ -2306,6 +2417,7 @@ namespace WinTune
             _config.AutoGameModeEnabled = (_chkAutoGameMode.IsChecked == true);
             _config.AutoStandbyTrimEnabled = (_chkAutoStandby.IsChecked == true);
             _config.AutoPauseSysMain = (_chkAutoSysMain.IsChecked == true);
+            _config.AutoDefenderGameModeEnabled = (_chkAutoDefenderGameMode.IsChecked == true);
             _config.ThermalSafeBoostLimit = (_chkThermalSafe.IsChecked == true);
             SystemToolkit.SaveConfig(_config);
             bool thermalSafe = _config.ThermalSafeBoostLimit;
